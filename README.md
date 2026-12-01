@@ -48,6 +48,7 @@ The project currently builds 15 analytical marts for:
 
 The scheduled pipeline crawls **ITviec** only. ITviec shows salary only to signed-in users, so the crawler needs a local authenticated browser session and fails closed without one. 
 Historical [Kaggle](https://www.kaggle.com/datasets/bismasajjad/global-ai-job-market-and-salary-trends-2025) data is loaded manually.
+Five more sources (TopCV, TopDev, Indeed, We Work Remotely and Remote OK) have manual crawlers; see [Manual crawlers](#manual-crawlers-optional-sources).
 
 
 ## Prerequisites
@@ -137,6 +138,85 @@ Supabase is a derived serving layer for the public dashboard, not the pipeline s
 the final Airflow task publishes all 15 curated Gold marts in one database transaction and verifies every destination row count and column type inside it (a failed check rolls back, so Supabase keeps the previous
 snapshot). If the variable is blank, the task is marked `skipped`, so a fresh local clone does not depend on Supabase.
 
+## Manual crawlers (optional sources)
+
+Besides ITviec, the `crawl/` package holds five manual crawlers. They are not part of the DAG: you run them yourself, load the Parquet files into Bronze, and rebuild with dbt (step 4). They use the same Bronze contract as ITviec, so dbt, the marts and the dashboard pick the new rows up without any change.
+
+| Source | Module | Session | Paging |
+|---|---|---|---|
+| TopCV | `crawl.crawl_topcv` | none | `--max-pages`, `--known-pages-stop` |
+| TopDev | `crawl.crawl_topdev` | signed-in (salary is hidden otherwise) | `--max-pages`, `--known-pages-stop` |
+| Indeed | `crawl.crawl_indeed` | signed-in; `--headed` is required | `--max-pages` or `--all-pages`, `--known-pages-stop` |
+| We Work Remotely | `crawl.crawl_weworkremotely` | none | public RSS feeds, no paging |
+| Remote OK | `crawl.crawl_remoteok` | none | public JSON feed, no paging |
+
+Before you start:
+
+- The Docker stack from step 2 must be up. The crawlers read and write the per-job crawl state in PostgreSQL (`bronze.crawl_job_state`), and the loader writes Bronze.
+- Google Chrome must be installed; Playwright launches it directly.
+- Run every command from the repository root as `uv run python -m crawl.<module>`. Running the file by path fails with `No module named 'src'`.
+
+### 1. Create a session (TopDev and Indeed only)
+
+You sign in yourself in a real Chrome window. The scripts never read or store your password, only the browser session, which is saved under `crawl/storage_state/`.
+
+```powershell
+uv run python -m crawl.scripts.login_setup_topdev
+uv run python -m crawl.crawl_topdev --check-session-only
+
+uv run python -m crawl.scripts.login_setup_indeed
+uv run python -m crawl.crawl_indeed --headed --check-session-only
+```
+
+### 2. Crawl a small sample
+
+```powershell
+$env:PYTHONUTF8='1'
+uv run python -m crawl.crawl_topcv --max-pages 3
+uv run python -m crawl.crawl_topdev --max-pages 5
+uv run python -m crawl.crawl_indeed --headed --max-pages 5
+uv run python -m crawl.crawl_remoteok
+uv run python -m crawl.crawl_weworkremotely
+```
+
+A crawl that finds new jobs ends with `PARQUET_PATH=...`; if every job is already known it prints `NO_NEW_JOBS` and writes nothing. Both are successful outcomes.
+
+### 3. Load the Parquet file into Bronze, then rebuild
+
+`--source-name` is one of `topcv`, `topdev`, `indeed`, `weworkremotely`, `remoteok`.
+
+```powershell
+uv run python -m src.load_bronze_crawled --parquet-path data/raw/topcv/<FILE>.parquet --source-name topcv
+```
+
+Then run step 4 (`dbt seed`, `dbt run`, `dbt test`).
+
+### Crawl everything
+
+The crawlers are incremental: job IDs already in Bronze, or already rejected, are skipped, and a crawl stops after `--known-pages-stop` consecutive pages that contain only known jobs (default 3). For a full crawl, drop `--max-pages` and raise that value so the early stop does not trigger. Load the earlier samples first so they are skipped.
+
+```powershell
+uv run python -m crawl.crawl_topcv --known-pages-stop 500
+uv run python -m crawl.crawl_topdev --known-pages-stop 500
+uv run python -m crawl.crawl_indeed --headed --all-pages --known-pages-stop 500
+```
+
+- The Parquet file is written only when a crawl finishes, so keep the machine awake. Indeed also keeps a listing checkpoint, so running the same command again resumes it.
+- Indeed blocks headless browsers and may show a Cloudflare challenge; the crawler waits for you to confirm it in the Chrome window.
+- `--full-refresh` ignores the Bronze lookup and re-fetches every job in range.
+
+### IT filter and maintenance tools
+
+Each source has a conservative IT-scope filter (`crawl/*_it_filter.py`, `crawl/remote_job_utils.py`). A rejected job is recorded as `rejected` in the crawl state and is not fetched again. `crawl/scripts/` contains helpers to audit those decisions (`audit_rejected_it_jobs`), re-open jobs rejected by mistake (`rescue_rejected_jobs`) and remove jobs from Bronze (`purge_bronze_ids`). The last two are dry-run by default; read the docstring before passing `--apply`.
+
+```powershell
+uv run --with pytest python -m pytest crawl/tests -q
+```
+
+### Responsible use
+
+These crawlers are meant for low-volume, personal and educational analysis. Check each site's terms of use before running them, and do not republish scraped data. Remote OK's feed terms ask for attribution with a link to remoteok.com when its data is reused.
+
 ## Project Structure
 
 ```text
@@ -150,6 +230,12 @@ snapshot). If the variable is blank, the task is marked `skipped`, so a fresh lo
 │   ├── airflow/                      # Airflow image
 │   ├── dashboard/                    # Streamlit image
 │   └── postgres/                     # PostgreSQL initialization (Gold DDL)
+├── crawl/                            # manual crawlers for the optional sources
+│   ├── crawl_<source>.py             # CLI entry points (run with -m crawl.crawl_<source>)
+│   ├── scrapers/ and pages/          # per-source scrapers and page objects
+│   ├── *_it_filter.py                # per-source IT-scope filters
+│   ├── scripts/                      # session login and filter maintenance tools
+│   └── tests/                        # filter and parser tests (pytest)
 ├── dags/
 │   ├── it_jobs_lakehouse_dag.py      # crawl → Bronze → dbt → publish
 │   └── telegram_alerts.py            # failure callback → Telegram
@@ -193,6 +279,10 @@ snapshot). If the variable is blank, the task is marked `skipped`, so a fresh lo
 - The daily crawl reads seven ITviec pages. After an outage longer than a few
   days, recover the backlog with a one-off crawl that raises both `--max-pages`
   and `--known-pages-stop`.
+- The manual crawlers are not scheduled. CI lints `crawl/` but does not run its tests or crawl live
+  sites, and site markup or anti-bot behavior can change, so selectors may need maintenance.
+- The IT filters are conservative: some real IT roles, especially on the feed sources, can be
+  rejected. Use the audit and rescue tools in `crawl/scripts/` to review them.
 
 ## License
 
