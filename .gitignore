@@ -17,8 +17,11 @@ browser_profile/
 playwright-report/
 test-results/
 
-# Local-only manual crawlers, sessions and browser profiles.
-crawl/
+# Manual crawlers (crawl/) are tracked; only their local runtime files stay ignored.
+crawl/audit/
+crawl/patches/
+crawl/storage_state/
+crawl/tmp/
 .env
 /tests/
 .idea/
