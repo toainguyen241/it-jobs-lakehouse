@@ -32,6 +32,12 @@ _INDEED_IT_TITLE_PATTERN = re.compile(
     r"|help[ -]?desk|service desk|desktop support|computer (?:user )?support"
     r"|application support|production support|systems? (?:\([a-z ]+\)\s*)?(?:administrator|admin|engineer|analyst)"
     r"|network (?:administrator|admin|engineer|operations)|\bnoc\b"
+    r"|network (?:and|&) infrastructure|infrastructure architect"
+    r"|cloud (?:operations?|engineer|architect|administrator)"
+    r"|tech(?:nical)? support\b.*\bcloud|network security|servicenow"
+    r"|solutions? architect|\b(?:ai|ml) research engineer|\btech lead\b"
+    r"|(?:fresher|junior|senior) tester|tester (?:leader|lead)"
+    r"|tester \([^)]*platform\)"
     r"|penetration test(?:er|ing)|(?:mobile|web|game|software|qa|manual|automation)"
     r"(?:[ /]+(?:app|web))*[ /]*tester|kỹ thuật viên máy tính|kỹ thuật viên may tinh)",
     re.IGNORECASE,
