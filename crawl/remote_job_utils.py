@@ -35,6 +35,19 @@ _REMOTE_IT_TITLE_PATTERN = re.compile(
     re.IGNORECASE,
 )
 
+_REMOTE_IT_EXTRA_PATTERN = re.compile(
+    r"(?:\bsystems? administrator\b|\bsysadmin\b|\bcloud\b.*\badministrator\b"
+    r"|\bdevsecops\b|\bnoc engineer\b|\bqa automation\b"
+    r"|\bdetection (?:and|&) response\b"
+    r"|\b(?:application|platform|cloud|product|infrastructure) security\b"
+    r"|\bsecurity (?:engineer|operations?|architect)\b"
+    r"|\bprincipal engineer,? security\b"
+    r"|\b(?:manager|director|head),? (?:of )?security\b"
+    r"|\bit manager\b|\b(?:ml|machine learning) (?:inference )?engineer\b"
+    r"|\bux engineer\b)",
+    re.IGNORECASE,
+)
+
 _SALARY_PATTERN = re.compile(
     r"(?:\$\s*[0-9][0-9,.]*(?:\s*[kK])?"
     r"(?:\s*(?:-|\u2013|\u2014|to)\s*\$?\s*[0-9][0-9,.]*(?:\s*[kK])?)?"
@@ -65,6 +78,8 @@ def classify_remote_it_job(
         return True, "it_title", skills
     if NON_IT_TITLE_PATTERN.search(clean_title):
         return False, "non_it_title", skills
+    if _REMOTE_IT_EXTRA_PATTERN.search(clean_title):
+        return True, "it_title_extra", skills
     return False, "no_strong_it_title", skills
 
 

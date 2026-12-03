@@ -19,6 +19,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
+import pandas as pd
 import psycopg2
 
 from crawl.scripts._stdio import force_utf8_stdio
@@ -81,6 +82,13 @@ def main() -> int:
         "--parquet-dir", type=Path, default=PROJECT_ROOT / "data" / "raw"
     )
     parser.add_argument("--backup", type=Path, default=None)
+    parser.add_argument(
+        "--from-csv",
+        type=Path,
+        default=None,
+        help="rescue exactly the (source_name, job_id_nk) rows in this CSV "
+        "(optional 'title' column); skips the title heuristics",
+    )
     args = parser.parse_args()
 
     conn = psycopg2.connect(get_postgres_config().dsn)
@@ -88,16 +96,35 @@ def main() -> int:
         with conn.cursor() as cur:
             cur.execute(STATE_QUERY)
             rows = cur.fetchall()
-        index = load_parquet_index(args.parquet_dir)
         selected = []
-        for row in rows:
-            if (row[3] or "").startswith("manual purge"):
-                continue
-            audited = audit_row(row, index)
-            if audited["title"] and is_clear_it(
-                audited["title"], audited["source_name"]
-            ):
-                selected.append((audited, row))
+        if args.from_csv:
+            wanted = pd.read_csv(args.from_csv, encoding="utf-8-sig").fillna("")
+            titles = {
+                (r.source_name, str(r.job_id_nk)): str(getattr(r, "title", ""))
+                for r in wanted.itertuples()
+            }
+            for row in rows:
+                key = (row[0], str(row[1]))
+                if key in titles and not (row[3] or "").startswith("manual purge"):
+                    audited = {
+                        "source_name": row[0],
+                        "job_id_nk": str(row[1]),
+                        "title": titles[key],
+                    }
+                    selected.append((audited, row))
+            missing = len(titles) - len(selected)
+            if missing:
+                print(f"Note: {missing} CSV rows are not 'rejected' in state; skipped.")
+        else:
+            index = load_parquet_index(args.parquet_dir)
+            for row in rows:
+                if (row[3] or "").startswith("manual purge"):
+                    continue
+                audited = audit_row(row, index)
+                if audited["title"] and is_clear_it(
+                    audited["title"], audited["source_name"]
+                ):
+                    selected.append((audited, row))
 
         print(
             f"Rejected rows: {len(rows)}; rescue set (clear IT titles): {len(selected)}"

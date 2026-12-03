@@ -28,6 +28,10 @@ IT_TITLE_PATTERN = re.compile(
     r"(?:engineer|specialist|support|help ?desk|administrator|admin|operations|"
     r"infrastructure|project manager|product manager|risk|auditor)\b|"
     r"\b(?:help ?desk|service desk|sap|erp|brse|comtor)\b|"
+    r"\bpen ?test(?:er|ing)?\b|\bpenetration test\w*|\bthr[ea]+t hunting\b|"
+    r"\b(?:senior|junior|fresher|lead) tester\b|"
+    r"\bit (?:supervisor|manager|staff|delivery manager)\b|"
+    r"\bnhân viên it\b(?!\s*sales)|quản trị dữ liệu|"
     r"lập trình|phần mềm|công nghệ thông tin|trí tuệ nhân tạo|học máy|"
     r"an ninh mạng|bảo mật (?:thông tin|dữ liệu)|quản trị (?:mạng|hệ thống)|"
     r"kiểm thử|kỹ sư (?:dữ liệu|cầu nối)|phân tích (?:nghiệp vụ|dữ liệu)|"
@@ -55,7 +59,7 @@ NON_IT_TITLE_PATTERN = re.compile(
     re.IGNORECASE,
 )
 
-# Tiêu đề khớp từ khóa non-IT nhưng có token IT mạnh thì vẫn giữ lại.
+# If a title matches a non-IT keyword but contains a strong IT-related token, it should be kept.
 
 STRONG_IT_TITLE_TOKEN_PATTERN = re.compile(
     r"\b(?:ai|data(?! entry)|automation|tech|solutions? engineer)\b",
