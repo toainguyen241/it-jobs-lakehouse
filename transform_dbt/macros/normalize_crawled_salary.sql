@@ -5,6 +5,11 @@ case
         then 'indeed_vnd_year_label_corrected_to_month'
     when {{ source_column }} = 'weworkremotely'
      and {{ salary_column }} ~* '(USD|\$)'
+     and {{ salary_column }} ~* '(?:an\s+hour|per\s+hour|/\s*(?:hr|hour)|per\s+hr|hourly)'
+     and {{ salary_column }} ~* '(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]{4,})'
+        then 'weworkremotely_usd_implausible_hourly_assumed_annual'
+    when {{ source_column }} = 'weworkremotely'
+     and {{ salary_column }} ~* '(USD|\$)'
      and {{ salary_column }} !~* '(year|annual|annually|yearly|/\s*yr|per\s+yr|month|week|hour|/\s*(?:hr|mo|wk)|per\s+(?:hr|mo|wk))'
         then 'weworkremotely_usd_salary_assumed_annual'
     when {{ source_column }} = 'itviec'
@@ -22,6 +27,16 @@ case
             {{ salary_column }},
             '(a|per)\s+year',
             'a month',
+            'i'
+        )
+    when {{ source_column }} = 'weworkremotely'
+     and {{ salary_column }} ~* '(USD|\$)'
+     and {{ salary_column }} ~* '(?:an\s+hour|per\s+hour|/\s*(?:hr|hour)|per\s+hr|hourly)'
+     and {{ salary_column }} ~* '(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]{4,})'
+        then regexp_replace(
+            {{ salary_column }},
+            '(?:an\s+hour|per\s+hour|/\s*(?:hr|hour)|per\s+hr|hourly)',
+            ' a year',
             'i'
         )
     when {{ source_column }} = 'weworkremotely'
