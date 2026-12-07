@@ -47,7 +47,7 @@ The project currently builds 15 analytical marts for:
 ### Sources
 
 The scheduled pipeline crawls **ITviec** only. ITviec shows salary only to signed-in users, so the crawler needs a local authenticated browser session and fails closed without one. 
-Historical [Kaggle](https://www.kaggle.com/datasets/bismasajjad/global-ai-job-market-and-salary-trends-2025) data is loaded manually.
+A [Kaggle](https://www.kaggle.com/datasets/bismasajjad/global-ai-job-market-and-salary-trends-2025) dataset of simulated AI job postings is loaded manually.
 Five more sources (TopCV, TopDev, Indeed, We Work Remotely and Remote OK) have manual crawlers; see [Manual crawlers](#manual-crawlers-optional-sources).
 
 
