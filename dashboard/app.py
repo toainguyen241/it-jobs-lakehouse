@@ -4,8 +4,8 @@ import logging
 import math
 import os
 import textwrap
-from collections.abc import Mapping
 
+import insights
 import pandas as pd
 import plotly.express as px  # type: ignore
 import queries
@@ -184,45 +184,6 @@ def add_sample_size_ticks(
     )
 
 
-NEAR_TIE_GAP = 0.01
-
-
-def aggregate_company_totals(frame: pd.DataFrame) -> pd.DataFrame:
-
-    label = (
-        frame.sort_values("job_count", ascending=False)
-        .drop_duplicates("company_group_key")
-        .set_index("company_group_key")["company_name"]
-    )
-    totals = frame.groupby("company_group_key", as_index=False).agg(
-        job_count=("job_count", "sum"),
-        jobs_with_salary=("jobs_with_salary", "sum"),
-        source_count=("source_name", "nunique"),
-    )
-    totals["company_name"] = totals["company_group_key"].map(label)
-    return totals
-
-
-def lowest_salary_coverage_note(valid_volume: pd.DataFrame) -> str:
-    ranked = valid_volume.sort_values("salary_coverage_rate")
-    lowest = ranked.iloc[0]
-    tail = "Vì vậy average/median salary của nguồn này chỉ phản ánh các tin có hiển thị mức lương."
-    if len(ranked) > 1:
-        second = ranked.iloc[1]
-        if second.salary_coverage_rate - lowest.salary_coverage_rate < NEAR_TIE_GAP:
-            return (
-                f"{lowest.source_name} ({lowest.salary_coverage_rate:.1%}) và "
-                f"{second.source_name} ({second.salary_coverage_rate:.1%}) có tỷ lệ hiển thị "
-                "mức lương thấp nhất, gần như ngang nhau. "
-                "Vì vậy average/median salary của hai nguồn này chỉ phản ánh các tin có hiển thị mức lương."
-            )
-    return (
-        f"{lowest.source_name} có tỷ lệ hiển thị mức lương thấp nhất "
-        f"trong số các nguồn có đủ quy mô mẫu ({lowest.salary_coverage_rate:.1%}). "
-        + tail
-    )
-
-
 def thin_single_category_bars(fig) -> None:
 
     bars = [trace for trace in fig.data if trace.type == "bar"]
@@ -335,37 +296,6 @@ def format_salary_log_axis(fig) -> None:
     )
 
 
-LANGUAGE_REQUIREMENTS = {"english": "Tiếng Anh"}
-
-
-def lead_skills(
-    frame: pd.DataFrame, name_column: str, count_column: str
-) -> tuple[pd.DataFrame, str]:
-    """Drop language requirements from a skill ranking sorted by demand.
-
-    Returns the technical-skill rows (original order) and, when a language
-    requirement was ranked first, a sentence that says so.
-    """
-    is_language = frame[name_column].astype(str).str.lower().isin(LANGUAGE_REQUIREMENTS)
-    technical = frame[~is_language]
-    if frame.empty or technical.empty or not is_language.iloc[0]:
-        return frame, ""
-    top = frame.iloc[0]
-    label = LANGUAGE_REQUIREMENTS[str(top[name_column]).lower()]
-    return technical, (
-        f"{label} cũng được yêu cầu nhiều trong các tin tuyển dụng "
-        f"({int(top[count_column]):,} tin, nhiều hơn mọi kỹ năng chuyên môn), "
-        "nhưng là yêu cầu ngôn ngữ nên không xếp chung với kỹ năng chuyên môn. "
-        "Về kỹ năng chuyên môn, "
-    )
-
-
-def leader_phrase(first_value: float, second_value: float | None) -> str:
-    if second_value and first_value / second_value < 1.05:
-        return "dẫn đầu sát nút (chênh lệch dưới 5%)"
-    return "lớn nhất"
-
-
 def filter_market_year_and_sources(
     data: pd.DataFrame, *, key_prefix: str
 ) -> pd.DataFrame:
@@ -419,54 +349,6 @@ def show_empty_state(message: str) -> None:
 
 # --- Insight sentences ------------------------------------------------
 # Văn bản insight động theo số liệu thực tế để tránh sai lệch thông tin.
-
-DOMINANT_COUNTRY_SHARE = 0.5
-
-
-def country_dominance_note(top_share: float) -> str:
-    if top_share >= DOMINANT_COUNTRY_SHARE:
-        return "Dataset bị chi phối bởi quốc gia này nên các chỉ số tổng hợp phản ánh chủ yếu thị trường đó."
-    return "Điều này cho thấy dataset không bị chi phối hoàn toàn bởi một quốc gia duy nhất."
-
-
-def recent_skill_note(
-    leading_skill: str, recent_skill: str, recent_jobs: int, recent_sources: int
-) -> str:
-    base = (
-        f"Trong cửa sổ 30 ngày gần nhất, {recent_skill} dẫn đầu với "
-        f"{recent_jobs:,} tin tuyển dụng trên {recent_sources:,} nguồn dữ liệu. "
-    )
-    if recent_skill == leading_skill:
-        return base + (
-            "Skill này đứng đầu cả trong toàn bộ năm 2026 lẫn cửa sổ gần đây, "
-            "cho thấy nhu cầu ổn định theo thời gian."
-        )
-    return base + (
-        f"Skill này khác với skill dẫn đầu cả năm 2026 ({leading_skill}); "
-        "khác biệt có thể đến từ cơ cấu nguồn: cửa sổ gần đây chỉ gồm các nguồn dữ liệu có ngày đăng thật."
-    )
-
-
-def international_salary_note(scope_salary: Mapping[str, float | None]) -> str | None:
-    """So sánh lương trung bình có trọng số giữa thị trường Quốc tế và Việt Nam."""
-    vietnam = scope_salary.get("Vietnam")
-    international = scope_salary.get("International")
-    if not vietnam or not international or vietnam <= 0:
-        return None
-    change = (international / vietnam - 1) * 100
-    caveat = (
-        "Tuy nhiên, con số này chưa phản ánh bản chất chênh lệch thu nhập thực tế do có sự khác biệt lớn về yếu tố địa lý (geography), cấp bậc (seniority) "
-        "và tỷ trọng các nguồn dữ liệu (source mix) giữa hai nhóm."
-    )
-    if abs(change) < 1:
-        return f"Salary quan sát được của International xấp xỉ Vietnam. {caveat}"
-    ratio = international / vietnam
-    if ratio >= 2:
-        comparison = f"gấp khoảng {ratio:.1f} lần Vietnam"
-    else:
-        direction = "cao hơn" if change > 0 else "thấp hơn"
-        comparison = f"{direction} Vietnam khoảng {abs(change):.0f}%"
-    return f"Salary trung bình quan sát được của International {comparison}. {caveat}"
 
 
 def overview_page():
@@ -522,35 +404,7 @@ def overview_page():
         )
         return
 
-    top_country = country.iloc[0]
-    second_country = country.iloc[1] if len(country) > 1 else None
-    technical_hot, language_note = lead_skills(
-        hot.sort_values("job_count", ascending=False, kind="stable"),
-        "skill_name",
-        "job_count",
-    )
-    top_skill = technical_hot.iloc[0]
-    show_insights(
-        [
-            (
-                f"{top_country.country} là thị trường có số lượng tin tuyển dụng "
-                + leader_phrase(
-                    top_country.total_jobs,
-                    second_country.total_jobs if second_country is not None else None,
-                )
-                + f" với {int(top_country.total_jobs):,} tin tuyển dụng ({top_country.total_jobs / kpis.total_jobs:.1%} tổng dữ liệu). "
-                + country_dominance_note(top_country.total_jobs / kpis.total_jobs)
-            ),
-            (
-                f"{language_note}{top_skill.skill_name} là kỹ năng được yêu cầu nhiều nhất trong 30 ngày gần nhất với "
-                f"{int(top_skill.job_count):,} tin tuyển dụng. Chỉ số này chỉ tính toán trên các nguồn có ngày đăng thực tế."
-            ),
-            f"Tỷ lệ hiển thị mức lương (Salary Coverage) của các nguồn crawl là {coverage:.1%} ({int(kpis.jobs_with_salary):,}/{int(kpis.total_jobs):,} tin tuyển dụng).",
-            (
-                "Trang này tập trung vào dữ liệu thu thập của năm 2026; không dùng để kết luận về tăng trưởng thị trường theo thời gian."
-            ),
-        ]
-    )
+    show_insights(insights.overview_insights(kpis, country, salary, hot))
 
     left, right = st.columns(2)
     with left:
@@ -644,29 +498,7 @@ def market_page():
         .sort_values("job_count", ascending=False)  # type: ignore
         .head(15)
     )
-    source_totals = (
-        filtered.groupby("source_name", as_index=False)["job_count"]
-        .sum()
-        .sort_values("job_count", ascending=False)
-    )  # type: ignore
-    top_source = source_totals.iloc[0]
-    top_country = by_country.iloc[0]
-    show_insights(
-        [
-            (
-                f"{top_source.source_name} đóng góp nhiều nhất trong bộ lọc hiện tại, "
-                f"với {int(top_source.job_count):,} tin tuyển dụng."
-            ),
-            (
-                f"{top_country.country} là quốc gia có số lượng tin tuyển dụng "
-                + leader_phrase(
-                    top_country.job_count,
-                    by_country.iloc[1].job_count if len(by_country) > 1 else None,
-                )
-                + f" trong phạm vi đang chọn, với {int(top_country.job_count):,} tin."
-            ),
-        ]
-    )
+    show_insights(insights.job_market_insights(filtered))
     dated = filtered[~filtered["posted_date_is_estimated"].astype(bool)]
     excluded_jobs = int(
         filtered.loc[
@@ -761,49 +593,7 @@ def salary_page():
         )
         return
 
-    highest_salary = salary_sources.loc[salary_sources["avg_salary_usd"].idxmax()]  # type: ignore
-    best_coverage = summary.loc[summary["salary_coverage_rate"].idxmax()]  # type: ignore
-    salary_sources["avg_median_gap"] = (
-        salary_sources["avg_salary_usd"] - salary_sources["median_salary_usd"]
-    ).abs() / salary_sources["median_salary_usd"].where(
-        salary_sources["median_salary_usd"] > 0
-    )
-    skew_candidates = salary_sources[salary_sources["avg_median_gap"].notna()]
-    most_skewed = (
-        skew_candidates.loc[skew_candidates["avg_median_gap"].idxmax()]  # type: ignore
-        if not skew_candidates.empty
-        else None
-    )
-    show_insights(
-        [
-            (
-                f"{highest_salary.source_name} có average salary quan sát được cao nhất, "
-                f"khoảng {money(highest_salary.avg_salary_usd)}/năm, "
-                f"với median ở mức {money(highest_salary.median_salary_usd)}."
-            ),
-            (
-                f"{best_coverage.source_name} có tỷ lệ hiển thị mức lương cao nhất "
-                f"({best_coverage.salary_coverage_rate:.1%}; "
-                f"{int(best_coverage.jobs_with_salary):,}/{int(best_coverage.total_jobs):,} tin). "
-                "Tỷ lệ này chỉ đo mức độ hiển thị và tính cả mức lương do nền tảng ước tính (ví dụ Indeed), "
-                "nên không cho biết mức lương đó do nhà tuyển dụng công bố hay đáng tin cậy hơn."
-            ),
-            (
-                f"{most_skewed.source_name} có chênh lệch tương đối giữa average và median lớn nhất "
-                f"({most_skewed.avg_median_gap:.0%}: average {money(most_skewed.avg_salary_usd)} "
-                f"so với median {money(most_skewed.median_salary_usd)}), "
-                "gợi ý phân phối tiền lương bị phân hóa mạnh hoặc đang bị gộp chung nhiều nhóm dải lương khác nhau "
-                "(ví dụ tin tuyển dụng tại Việt Nam và tin tuyển dụng quốc tế xuất hiện trong cùng một nguồn)."
-                if most_skewed is not None
-                else ""
-            ),
-            (
-                "Không nên xếp hạng các nguồn tuyển dụng chỉ dựa trên tiêu chí mức lương. "
-                "Các yếu tố như vị trí địa lý, cấp bậc, cơ cấu vị trí công việc, quy mô mẫu và tỷ lệ hiển thị lương đều tác động trực tiếp đến "
-                "average/median salary quan sát được."
-            ),
-        ]
-    )
+    show_insights(insights.salary_insights(summary, detail))
     fig = px.box(
         detail,
         x="source_name",
@@ -879,63 +669,7 @@ def skills_page():
     )
     top_n = st.slider("Number of skills", 10, 50, 15, 5)
     top = skills.head(top_n).sort_values("total_jobs")
-    technical_skills, language_note = lead_skills(
-        skills.sort_values("total_jobs", ascending=False, kind="stable"),
-        "skill_name",
-        "total_jobs",
-    )
-    technical_hot, _ = lead_skills(
-        hot.sort_values("job_count", ascending=False, kind="stable"),
-        "skill_name",
-        "job_count",
-    )
-    technical_ranking = technical_skills[
-        ~technical_skills["skill_name"]
-        .astype(str)
-        .str.lower()
-        .isin(LANGUAGE_REQUIREMENTS)
-    ]
-    if technical_ranking.empty:
-        technical_ranking = technical_skills
-    leading_skill = technical_ranking.iloc[0]
-    second_skill = technical_ranking.iloc[1] if len(technical_ranking) > 1 else None
-    recent_top_skill = technical_hot.iloc[0] if not technical_hot.empty else None
-
-    top5_jobs = skills.head(5)["total_jobs"].sum()
-    top15_jobs = skills.head(15)["total_jobs"].sum()
-    show_insights(
-        [
-            (
-                f"{language_note}{leading_skill.skill_name} là kỹ năng được yêu cầu nhiều nhất với "
-                f"{int(leading_skill.total_jobs):,} tin tuyển dụng."
-                + (
-                    f" {second_skill.skill_name} là kỹ năng cũng được yêu cầu nhiều với "
-                    f"{int(second_skill.total_jobs):,} tin."
-                    if second_skill is not None
-                    else ""
-                )
-            ),
-            (
-                "Skill là dữ liệu multi-label: một tin tuyển dụng có thể yêu cầu nhiều kỹ năng cùng lúc."
-            ),
-            (
-                f"Top 5 skills chiếm {top5_jobs / top15_jobs:.1%} tổng số lượt xuất hiện "
-                "trong Top 15 (tính theo lượt skill, không phải theo số lượng tin tuyển dụng)."
-                if top15_jobs
-                else ""
-            ),
-            (
-                recent_skill_note(
-                    str(leading_skill.skill_name),
-                    str(recent_top_skill.skill_name),
-                    int(recent_top_skill.job_count),
-                    int(recent_top_skill.source_count),
-                )
-                if recent_top_skill is not None
-                else ""
-            ),
-        ]
-    )
+    show_insights(insights.skills_insights(skills, hot, top_n))
     fig = px.bar(
         top,
         x="total_jobs",
@@ -989,82 +723,20 @@ def trends_page():
                 "Overall mean salary", money(yearly.iloc[0].overall_avg_salary_usd)
             )
 
-            technical_yearly, language_note = lead_skills(
-                yearly.sort_values("job_count", ascending=False, kind="stable"),
-                "skill_name",
-                "job_count",
+            chart_period = (
+                "Kaggle historical (2024–04/2025)" if year == 2025 else "2026"
             )
-            top_demand_row = technical_yearly.iloc[0]
-            demand = yearly.nlargest(15, "job_count").sort_values("job_count")
             salary = (
                 yearly[yearly["median_salary_usd"].notna()]
                 .nlargest(15, "job_count")
                 .sort_values("median_salary_usd")
             )
-            top_salary_row = (
-                salary.loc[salary["median_salary_usd"].idxmax()]  # type: ignore
-                if not salary.empty
-                else None
-            )
-            salary_spread = (
-                salary["median_salary_usd"].max() - salary["median_salary_usd"].min()
-                if not salary.empty
-                else None
-            )
-            period_label = (
-                "Kaggle historical (2024–04/2025)" if year == 2025 else "năm 2026"
-            )
-            chart_period = (
-                "Kaggle historical (2024–04/2025)" if year == 2025 else "2026"
-            )
-            median_of_medians = (
-                salary["median_salary_usd"].median() if not salary.empty else None
-            )
-            salary_gap_is_noise = bool(
-                salary_spread is not None
-                and median_of_medians
-                and salary_spread / median_of_medians < 0.10
-            )
             show_insights(
-                [
-                    (
-                        f"{language_note}{top_demand_row.skill_name} dẫn đầu về nhu cầu tuyển dụng trong {period_label} với "
-                        f"{int(top_demand_row.job_count):,} tin tuyển dụng "
-                        f"({top_demand_row.demand_rate:.1%} tổng nhóm dữ liệu)."
-                    ),
-                    (
-                        f"Trong Top 15 skill theo nhu cầu, {top_salary_row.skill_name} có median salary cao nhất, "
-                        f"khoảng {money(top_salary_row.median_salary_usd)}/năm "
-                        f"(n={int(top_salary_row.jobs_with_salary):,} tin có hiển thị lương)."
-                        if top_salary_row is not None and not salary_gap_is_noise
-                        else ""
-                    ),
-                    (
-                        f"Median salary gần như không khác biệt giữa các skill trong Top 15 "
-                        f"(chênh {money(salary_spread)}, dưới 10% median), nên không dùng thu nhập để xếp hạng skill."
-                        if salary_gap_is_noise
-                        else (
-                            f"Median cao nhất và thấp nhất trong Top 15 skill chênh nhau {money(salary_spread)}. "
-                            "Con số này chỉ mô tả độ phân tán của median, không đủ để kết luận "
-                            "về quan hệ giữa nhu cầu tuyển dụng và mức lương."
-                            if salary_spread is not None
-                            else ""
-                        )
-                    ),
-                    (
-                        "Median theo skill chưa tách yếu tố địa lý: tin tuyển dụng Việt Nam và quốc tế được tính chung, "
-                        "nên skill xuất hiện nhiều trong các tin quốc tế sẽ có median cao hơn. "
-                        "Vì vậy chênh lệch này có thể phản ánh cơ cấu nguồn dữ liệu chứ chưa phải giá trị riêng của từng skill. "
-                        "Xem trang Vietnam vs international để so sánh theo thị trường."
-                        if year != 2025 and not salary_gap_is_noise
-                        else ""
-                    ),
-                    (
-                        f"Nhóm {period_label} được phân tích độc lập với nhóm còn lại. "
-                        "Do quy mô mẫu (population) và cơ cấu nguồn dữ liệu (source composition) khác nhau rất lớn, "
-                        "không nên diễn giải chênh lệch giữa Kaggle historical và năm 2026 như một chỉ số tăng trưởng."
-                    ),
-                ]
+                insights.trends_insights(
+                    yearly,
+                    is_kaggle=year == 2025,
+                    other=data[data["market_year"] == (2026 if year == 2025 else 2025)],
+                )
             )
 
             demand = yearly.nlargest(15, "job_count").sort_values("job_count")
@@ -1159,33 +831,13 @@ def companies_page():
 
     st.subheader("Company hiring")
     st.caption("Phạm vi: Tin tuyển dụng thu thập trong năm 2026.")
-    leading_company = filtered.loc[filtered["job_count"].idxmax()]  # type: ignore
-    merged_sources = 1
-    if source == "All":
-        company_totals = aggregate_company_totals(filtered)
-        if not company_totals.empty:
-            leading_company = company_totals.loc[company_totals["job_count"].idxmax()]  # type: ignore
-            merged_sources = int(leading_company.source_count)  # type: ignore
-    company_scope = "trên toàn bộ các nguồn" if source == "All" else f"ở nguồn {source}"
     show_insights(
-        [
-            (
-                f"{leading_company.company_name} có nhiều tin tuyển dụng nhất {company_scope}, "
-                f"với {int(leading_company.job_count):,} tin"  # type: ignore
-                + (f" (gộp từ {merged_sources} nguồn)." if merged_sources > 1 else ".")
-            ),
-            (
-                f"Trong số đó, {int(leading_company.jobs_with_salary):,} tin có hiển thị mức lương."
-            ),
-            (
-                "Khi phân tích xu hướng tuyển dụng của doanh nghiệp, nên lọc (filter) theo từng nguồn dữ liệu hoặc thị trường cụ thể "
-                "để tránh so sánh trực tiếp giữa các nguồn có phương pháp lấy mẫu (sampling methodology) khác nhau."
-            ),
-            (
-                "Số tin tuyển dụng phản ánh số tin quan sát được trên các nền tảng, không đại diện cho chỉ tiêu tuyển dụng thực tế. "
-                "Một công ty có thể đăng lại cùng một vị trí hoặc đăng đồng thời trên nhiều nguồn (cross-post) nên bị đếm trùng."
-            ),
-        ]
+        insights.company_insights(
+            filtered,
+            source,
+            agency_pattern=AGENCY_PATTERN,
+            hide_agency=hide_agency,
+        )
     )
     fig = px.bar(
         top,
@@ -1252,47 +904,7 @@ def domestic_international_page():
         )
         .sort_values("job_count", ascending=False)
     )
-    dominant_scope = scope_summary.iloc[0]
-    vietnam_share = vietnam_jobs / total_jobs if total_jobs else 0
-    scope_coverage = {
-        row.market_scope: row.jobs_with_salary / row.job_count  # type: ignore
-        for row in scope_summary.itertuples()
-        if row.job_count
-    }
-    coverage_text = ", ".join(
-        f"{scope}: {coverage:.1%}" for scope, coverage in scope_coverage.items()
-    )
-    scope_salary = {
-        scope: weighted_average(group, "avg_salary_usd", "jobs_with_salary")
-        for scope, group in filtered.groupby("market_scope")
-    }
-    show_insights(
-        [
-            (
-                f"Cohort đang chọn chỉ có nhóm {dominant_scope.market_scope} "
-                f"({int(dominant_scope.job_count):,} tin tuyển dụng), nên không có so sánh giữa các market."
-                if len(scope_summary) == 1
-                else f"{dominant_scope.market_scope} là nhóm thị trường chiếm ưu thế với "
-                f"{int(dominant_scope.job_count):,} tin tuyển dụng"
-                + (
-                    f"; riêng Vietnam chiếm {vietnam_share:.1%} tổng số tin tuyển dụng trong cohort đang chọn."
-                    if vietnam_jobs and dominant_scope.market_scope != "Vietnam"
-                    else "."
-                )
-            ),
-            (international_salary_note(scope_salary) or ""),  # type: ignore
-            (
-                f"Tỷ lệ hiển thị mức lương chung của toàn bộ nhóm dữ liệu này đạt "
-                f"{jobs_with_salary / total_jobs:.1%}"
-                + (
-                    f". Khi tách theo thị trường, tỷ lệ hiển thị là {coverage_text}; "
-                    "do đó các phép so sánh salary cần được đọc cùng mức độ công bố salary của từng nhóm."
-                    if len(scope_summary) > 1
-                    else "."
-                )
-            ),
-        ]
-    )
+    show_insights(insights.market_scope_insights(filtered, context=data))
     left, right = st.columns(2)
     with left:
         fig = px.bar(
@@ -1347,7 +959,7 @@ def domestic_international_page():
 
 
 def _parse_postgres_array_literal(inner: str) -> list[str]:
-    """Parse mảng Postgres '{...}' thành list Python chuẩn. Giải quyết lỗi của `split(",")` khi phần tử chứa dấu phẩy."""
+    """Parse Postgres array '{...}' into standard Python list. Resolve `split(",")` error when elements contain commas.."""
     items: list[str] = []
     current: list[str] = []
     in_quotes = False
@@ -1452,46 +1064,10 @@ def data_engineer_page():
         .sort_values("job_count")
     )
 
-    leading_source = by_source.iloc[-1]
-    technical_skills, language_note = lead_skills(
-        top_skills.iloc[::-1], "skills", "job_count"
-    )
-    leading_skill = technical_skills.iloc[0] if not technical_skills.empty else None
-    leading_source_share = (
-        leading_source.job_count / len(filtered) if len(filtered) else 0
-    )
-    salary_count = int(filtered["salary_mid_usd"].notna().sum())
-    salary_source_count = filtered.loc[
-        filtered["salary_mid_usd"].notna(), "source_name"
-    ].nunique()
     show_insights(
-        [
-            (
-                f"{leading_source.source_name} là nguồn đóng góp lớn nhất cho nhóm vị trí Data Engineer với "
-                f"{int(leading_source.job_count):,}/{len(filtered):,} tin tuyển dụng "
-                f"({leading_source_share:.1%}). "
-                if len(by_source) > 1
-                else ""
-            ),
-            (
-                f"{language_note}{leading_skill.skills} là skill xuất hiện nhiều nhất trong các tin tuyển dụng Data Engineer, "
-                f"xuất hiện trong {int(leading_skill.job_count):,} tin tuyển dụng."
-                if leading_skill is not None
-                else ""
-            ),
-            (
-                f"Tỷ lệ hiển thị mức lương là {salary_coverage:.1%} "
-                f"({salary_count:,}/{len(filtered):,} tin tuyển dụng có hiển thị lương). "
-                f"Median salary {money(filtered['salary_mid_usd'].median())} vì vậy chỉ đại diện "
-                "cho nhóm tin có hiển thị lương, không phải toàn bộ thị trường Data Engineer."
-            ),
-            (
-                "Biểu đồ phân phối mức lương giữa các nguồn cần được đánh giá thận trọng do quy mô mẫu nhỏ. "
-                "Những nguồn chỉ có một vài lượt ghi nhận lương có thể tạo median hoặc boxplot thiếu ổn định."
-                if salary_source_count > 1
-                else ""
-            ),
-        ]
+        insights.data_engineer_insights(
+            filtered, history=data, agency_pattern=AGENCY_PATTERN
+        )
     )
 
     left, right = st.columns(2)
@@ -1626,68 +1202,7 @@ def work_type_page():
         .sort_values("job_count", ascending=False)
     )  # type: ignore
 
-    known_employment = employment[employment["employment_type"] != "Unknown"]
-    unknown_employment_jobs = int(
-        employment.loc[employment["employment_type"] == "Unknown", "job_count"].sum()
-    )
-    if known_employment.empty:
-        employment_note = ""
-    else:
-        leading_employment = known_employment.iloc[0]
-        second_employment = (
-            known_employment.iloc[1]["job_count"] if len(known_employment) > 1 else None
-        )
-        employment_tail = (
-            f". Có tới {unknown_employment_jobs:,} tin ({unknown_employment_jobs / total_jobs:.1%}) "
-            "hoàn toàn không công bố thông tin này."
-            if unknown_employment_jobs
-            else "."
-        )
-        known_counts = known_employment["job_count"]
-        if len(known_counts) >= 3 and known_counts.max() <= known_counts.min() * 1.1:
-            employment_note = (
-                "Trong các tin có công bố employment type, các nhóm phân bố gần như đều "
-                f"(từ {int(known_counts.min()):,} đến {int(known_counts.max()):,} tin)"
-                + employment_tail
-            )
-        else:
-            employment_note = (
-                f"Trong các tin tuyển dụng có công khai hình thức tuyển dụng, {leading_employment.employment_type} là nhóm "
-                + leader_phrase(leading_employment.job_count, second_employment)
-                + f" với {int(leading_employment.job_count):,} tin"
-                + employment_tail
-            )
-    flexible_jobs = remote_jobs + hybrid_jobs
-    classified_arrangement_jobs = total_jobs - unknown_jobs
-    show_insights(
-        [
-            employment_note,
-            (
-                "Mô hình làm việc Remote và Hybrid gộp chung chiếm "
-                f"{flexible_jobs / total_jobs:.1%} tổng số tin tuyển dụng trong nhóm dữ liệu đang chọn"
-                + (
-                    f" ({flexible_jobs / classified_arrangement_jobs:.1%} trong nhóm đã xác định hình thức làm việc)."
-                    if unknown_jobs and classified_arrangement_jobs
-                    else "."
-                )
-            ),
-            (
-                f"Có {unknown_jobs:,} tin ({unknown_jobs / total_jobs:.1%}) không công bố rõ hình thức làm việc; "
-                f"{classified_arrangement_jobs:,} tin còn lại ({classified_arrangement_jobs / total_jobs:.1%}) đã xác định được. "
-                "Các tỷ lệ Remote / Hybrid / On-site nên được diễn giải trên nhóm đã xác định này, "
-                "vì nhóm chưa xác định có thể làm lệch cơ cấu."
-                if unknown_jobs
-                else f"Cả {total_jobs:,} tin đều xác định được hình thức làm việc, "
-                "nên các tỷ lệ Remote / Hybrid / On-site không bị ảnh hưởng bởi dữ liệu thiếu."
-            ),
-            (
-                "Hình thức làm việc phụ thuộc rất lớn vào bản chất của nguồn thu thập dữ liệu: các nền tảng chuyên về việc làm từ xa (remote-focused boards) và các trang tuyển dụng tại Việt Nam "
-                "có cấu trúc rất khác nhau. Vì vậy nên phân tích theo từng nguồn dữ liệu trước khi tổng hợp thành bức tranh chung cho toàn bộ thị trường."
-                if filtered["source_name"].nunique() > 1
-                else ""
-            ),
-        ]
-    )
+    show_insights(insights.work_type_insights(filtered))
 
     left, right = st.columns(2)
     with left:
@@ -1824,40 +1339,7 @@ def quality_page():
             )
         return
 
-    lowest_skills_coverage = valid_volume.loc[
-        valid_volume["skills_coverage_rate"].idxmin()
-    ]  # type: ignore
-
-    best_skills_coverage = valid_volume.loc[
-        valid_volume["skills_coverage_rate"].idxmax()
-    ]  # type: ignore
-
-    show_insights(
-        [
-            lowest_salary_coverage_note(valid_volume),
-            (
-                f"{lowest_skills_coverage.source_name} có tỷ lệ hiển thị kỹ năng thấp nhất "
-                f"({coverage_pct(lowest_skills_coverage.skills_coverage_rate)}). "
-                "Điều này làm suy giảm mức độ đại diện của dữ liệu khi tiến hành phân tích nhu cầu kỹ năng theo từng nguồn."
-            ),
-            (
-                f"Độ đầy đủ của dữ liệu không đồng đều giữa các trường thông tin: {best_skills_coverage.source_name} có "
-                f"tỷ lệ hiển thị kỹ năng {coverage_pct(best_skills_coverage.skills_coverage_rate)}, nhưng tỷ lệ hiển thị mức lương "
-                f"của cùng nguồn là {best_skills_coverage.salary_coverage_rate:.1%}. "
-                "Vì vậy mỗi nguồn dữ liệu cần được đánh giá độc lập theo từng chiều chất lượng riêng."
-            ),
-            (
-                f"Hệ thống hiện có {invalid_salary_jobs:,} invalid salary row được giữ trong quarantine để phục vụ kiểm toán thay vì đưa vào Gold. Các lỗi khác: "
-                f"missing company = {missing_company_jobs:,}, missing location = {missing_location_jobs:,}, "
-                f"missing posted date = {missing_posted_date_jobs:,} (cũng bị loại khỏi Gold, không tính trong tổng số tin tuyển dụng). "
-                + (
-                    f"{outside_year_jobs:,} tin tuyển dụng thu thập được có năm đăng ngoài 2026 bị loại khỏi Gold marts."
-                    if outside_year_jobs
-                    else ""
-                )
-            ),
-        ]
-    )
+    show_insights(insights.quality_insights(data))
 
     rates = data.melt(
         id_vars=["source_name"],
