@@ -104,7 +104,7 @@ services:
       timeout: 5s
       retries: 10
 
-  # Auto-tạo bucket lúc khởi động lần đầu -- chạy 1 lần rồi exit, không phải service chạy liên tục.
+  # Auto-create bucket upon initial startup — runs once and then exits; not a continuously running service.
   minio-createbucket:
     image: pgsty/silo@sha256:2636fc4155d9a7e41ff58cdb65ddd13ba9304e67184e13c25bc5cb34016269d7
     security_opt:
@@ -149,6 +149,18 @@ services:
     depends_on:
       airflow-init:
         condition: service_completed_successfully
+    # Without this, `up --wait` treats the webserver as ready as soon as the process
+    # starts, before gunicorn listens. Python is used because it is always in the image.
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://localhost:8080/health', timeout=5)"
+      interval: 10s
+      timeout: 10s
+      retries: 12
+      start_period: 30s
 
   airflow-scheduler:
     <<: *airflow-common
