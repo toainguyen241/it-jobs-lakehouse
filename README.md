@@ -88,8 +88,7 @@ docker compose ps -a
 ```powershell
 uv run python scripts/login_setup_itviec.py
 uv run python crawl_itviec.py --max-pages 5
-$parquetPath = 'data/raw/itviec/<FILE>.parquet'
-uv run python -m src.load_bronze_crawled --parquet-path $parquetPath --source-name itviec
+uv run --env-file .env python -m src.load_bronze_crawled --parquet-path $parquetPath --source-name itviec
 ```
 
 ## Or run the whole DAG once from the scheduler.
@@ -107,7 +106,7 @@ when `SUPABASE_DB_URL` is blank.
 ```powershell
 New-Item -ItemType Directory -Force data/raw/kaggle | Out-Null
 $csvPath = 'data/raw/kaggle/ai_job_dataset.csv'
-uv run python -m src.load_bronze_kaggle --csv-path $csvPath
+uv run --env-file .env python -m src.load_bronze_kaggle --csv-path $csvPath
 ```
 
 ## 4. Build and test Silver, Gold and the marts.
@@ -186,7 +185,7 @@ A crawl that finds new jobs ends with `PARQUET_PATH=...`; if every job is alread
 `--source-name` is one of `topcv`, `topdev`, `indeed`, `weworkremotely`, `remoteok`.
 
 ```powershell
-uv run python -m src.load_bronze_crawled --parquet-path data/raw/topcv/<FILE>.parquet --source-name topcv
+uv run --env-file .env python -m src.load_bronze_crawled --parquet-path data/raw/topcv/<FILE>.parquet --source-name topcv
 ```
 
 Then run step 4 (`dbt seed`, `dbt run`, `dbt test`).
@@ -205,13 +204,6 @@ uv run python -m crawl.crawl_indeed --headed --all-pages --known-pages-stop 500
 - Indeed blocks headless browsers and may show a Cloudflare challenge; the crawler waits for you to confirm it in the Chrome window.
 - `--full-refresh` ignores the Bronze lookup and re-fetches every job in range.
 
-### IT filter and maintenance tools
-
-Each source has a conservative IT-scope filter (`crawl/*_it_filter.py`, `crawl/remote_job_utils.py`). A rejected job is recorded as `rejected` in the crawl state and is not fetched again. `crawl/scripts/` contains helpers to audit those decisions (`audit_rejected_it_jobs`), re-open jobs rejected by mistake (`rescue_rejected_jobs`) and remove jobs from Bronze (`purge_bronze_ids`). The last two are dry-run by default; read the docstring before passing `--apply`.
-
-```powershell
-uv run --with pytest python -m pytest crawl/tests -q
-```
 
 ### Responsible use
 
