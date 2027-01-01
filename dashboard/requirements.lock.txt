@@ -23,14 +23,14 @@ plotly==6.9.0
 protobuf==7.35.1
 psycopg2-binary==2.9.13
 pyarrow==24.0.0
-pydeck==0.9.3
+pydeck==0.9.4
 python-dateutil==2.9.0.post0
-python-multipart==0.0.34
+python-multipart==0.0.37
 referencing==0.37.0
 requests==2.34.2
 rpds-py==2026.6.3
 six==1.17.0
-SQLAlchemy==2.0.58
+SQLAlchemy==2.0.59
 starlette==0.52.1
 streamlit==1.61.1
 tenacity==9.1.4
